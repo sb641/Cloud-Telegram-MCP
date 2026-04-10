@@ -1,52 +1,52 @@
 # Claude-Telegram-MCP
 
-Этот проект превращает **Cline** (в VS Code) в автономного агента, которым можно управлять через **Telegram**. 
+This project transforms **Cline** (in VS Code) into an autonomous agent that can be controlled via **Telegram**.
 
-Идеально подходит для случаев, когда вы уходите от компьютера, но хотите иметь возможность ставить задачи (голосом или текстом), получать статусы и одобрять действия Cline прямо со смартфона.
+It's perfect for when you leave your computer but want to be able to set tasks (via voice or text), receive status updates, and approve Cline's actions directly from your smartphone.
 
-## ✨ Возможности
-- 📱 **Удаленное управление**: Ставьте задачи через Telegram-бот.
-- 🎤 **Голосовой ввод**: Бот автоматически транскрибирует ваши аудиосообщения через локальный `whisper-cpp` (бесплатно).
-- 🔐 **Безопасность**: Бот слушает только ваш Telegram-аккаунт.
-- 🚦 **Петля одобрения**: Cline не тронет код без вашего подтверждения в Телеграме (кнопки Approve/Reject).
-- 🛠 **Глобальные скиллы**: Поддержка ваших кастомных скиллов (`investigate`, `eng-planner` и др.).
-- ☁️ **Google Cloud Ready**: Скрипт автоматической настройки для VM.
+## ✨ Features
+- 📱 **Remote Control**: Set tasks via a Telegram bot.
+- 🎤 **Voice Input**: The bot automatically transcribes your voice messages using local `whisper-cpp` (for free).
+- 🔐 **Security**: The bot only responds to your specific Telegram account.
+- 🚦 **Approval Loop**: Cline won't touch the code without your confirmation in Telegram (Approve/Reject buttons).
+- 🛠 **Global Skills**: Full support for your custom skills (`investigate`, `eng-planner`, etc.).
+- ☁️ **Google Cloud Ready**: Automated setup script for VM deployment.
 
-## 🚀 Быстрый старт на Google Cloud VM
+## 🚀 Quick Start on Google Cloud VM
 
-1. **Клонируйте проект на VM:**
+1. **Clone the project to your VM:**
    ```bash
-   git clone <url-вашего-репозитория>
-   cd Claude-Telegram-MCP
+   git clone https://github.com/sb641/Cloud-Telegram-MCP.git
+   cd Cloud-Telegram-MCP
    ```
 
-2. **Запустите установку:**
+2. **Run the setup script:**
    ```bash
    chmod +x setup.sh
    ./setup.sh
    ```
 
-3. **Настройте `.env`:**
-   Вставьте ваш `TELEGRAM_BOT_TOKEN` и `ALLOWED_USERNAME`.
+3. **Configure `.env`:**
+   Insert your `TELEGRAM_BOT_TOKEN` and `ALLOWED_USERNAME`.
 
-4. **Запустите MCP сервер:**
+4. **Start the MCP server:**
    ```bash
    npm start
    ```
 
-5. **Настройте Cline в VS Code:**
-   - Добавьте новый MCP сервер в настройках Cline:
+5. **Configure Cline in VS Code:**
+   - Add a new MCP server in Cline settings:
      - **Name:** Telegram
      - **Command:** `node`
      - **Arguments:** `path/to/Claude-Telegram-MCP/src/index.js`
-   - Включите **Auto-approve** для инструментов чтения/записи/терминала.
-   - Скопируйте содержимое `CLINE_INSTRUCTIONS.md` в **Custom Instructions**.
+   - Enable **Auto-approve** for file/terminal/read-only tools.
+   - Copy the content of `CLINE_INSTRUCTIONS.md` into **Custom Instructions**.
 
-## 📖 Как пользоваться
-- Напишите в бот `/start`.
-- Когда уходите от ПК, напишите Cline в VS Code: *"Начинай дежурство"*.
-- Теперь вы можете закрыть ноутбук и общаться с ним через Telegram!
-- Чтобы остановить — просто напишите *"Стоп"* в бота или остановите задачу в VS Code.
+## 📖 How to Use
+- Send `/start` to your bot.
+- Before leaving your PC, tell Cline in VS Code: *"Start Duty Mode"*.
+- You can now close your laptop and interact with it via Telegram!
+- To stop, send *"Stop"* to the bot or cancel the task in VS Code.
 
-## Лицензия
+## License
 MIT
