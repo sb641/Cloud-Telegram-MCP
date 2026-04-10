@@ -1,0 +1,16 @@
+{
+  "name": "claude-telegram-mcp",
+  "version": "1.0.0",
+  "description": "MCP server to bridge Cline and Telegram for remote tasks and approvals",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^0.6.0",
+    "telegraf": "^4.16.3",
+    "dotenv": "^16.4.5",
+    "axios": "^1.6.8",
+    "form-data": "^4.0.0"
+  }
+}
