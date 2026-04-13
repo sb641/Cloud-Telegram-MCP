@@ -28,9 +28,9 @@ async function transcribeVoice(bot, fileId) {
       });
     });
 
-    // Transcribe
+    // Transcribe (using -l auto to detect Russian/English automatically)
     const transcription = await new Promise((resolve, reject) => {
-      exec(`${whisperPath} -m models/ggml-${whisperModel}.bin -f ${wavPath} -nt`, (err, stdout) => {
+      exec(`${whisperPath} -m models/ggml-${whisperModel}.bin -f ${wavPath} -nt -l auto`, (err, stdout) => {
         if (err) reject(err); else resolve(stdout.trim());
       });
     });

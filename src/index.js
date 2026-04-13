@@ -5,8 +5,15 @@ const {
   ListToolsRequestSchema,
 } = require("@modelcontextprotocol/sdk/types.js");
 const { Telegraf, Markup } = require("telegraf");
+const { exec, spawn } = require("child_process");
 require("dotenv").config();
 const { transcribeVoice } = require("./whisper");
+const path = require("path");
+const fs = require("fs");
+
+let agentProcess = null;
+const pendingApprovals = new Map();
+let activeChatId = null;
 
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const ALLOWED_USERNAME = process.env.ALLOWED_USERNAME;
@@ -17,12 +24,33 @@ if (!BOT_TOKEN) {
 }
 
 const bot = new Telegraf(BOT_TOKEN);
-const taskQueue = [];
-const pendingApprovals = new Map();
+const QUEUE_FILE = path.join(__dirname, "../temp/queue.json");
+const APPROVALS_FILE = path.join(__dirname, "../temp/approvals.json");
+
+function readQueue() {
+  try {
+    if (!fs.existsSync(QUEUE_FILE)) return [];
+    return JSON.parse(fs.readFileSync(QUEUE_FILE, "utf8"));
+  } catch (e) { return []; }
+}
+
+function writeQueue(queue) {
+  if (!fs.existsSync(path.dirname(QUEUE_FILE))) fs.mkdirSync(path.dirname(QUEUE_FILE), { recursive: true });
+  fs.writeFileSync(QUEUE_FILE, JSON.stringify(queue));
+}
+
+const isMcpOnly = process.argv.includes("--mcp-only");
+
+if (!isMcpOnly) {
+  bot.launch().then(() => console.error("Bot started successfully"));
+} else {
+  console.error("Running in MCP-only mode (no Telegram polling)");
+}
 
 // Middleware to check username
 bot.use(async (ctx, next) => {
   const username = ctx.from?.username;
+  console.log(`Received message from @${username}: ${ctx.message?.text || '[non-text message]'}`);
   if (ALLOWED_USERNAME && username !== ALLOWED_USERNAME) {
     console.warn(`Unauthorized access attempt from @${username}`);
     return ctx.reply("Unauthorized. Access denied.");
@@ -35,8 +63,10 @@ bot.on("text", (ctx) => {
   const text = ctx.message.text;
   if (text.startsWith("/")) return; // Ignore commands
 
-  taskQueue.push(text);
-  ctx.reply(`✅ Task received and queued. Current queue size: ${taskQueue.length}`);
+  const queue = readQueue();
+  queue.push(text);
+  writeQueue(queue);
+  ctx.reply(`✅ Task received and queued. Current queue size: ${queue.length}`);
 });
 
 // Handle voice messages
@@ -47,7 +77,9 @@ bot.on("voice", async (ctx) => {
   if (transcription.startsWith("[")) {
     ctx.reply(transcription); // Error message
   } else {
-    taskQueue.push(transcription);
+    const queue = readQueue();
+    queue.push(transcription);
+    writeQueue(queue);
     ctx.reply(`📝 Transcribed: "${transcription}"\n✅ Task queued.`);
   }
 });
@@ -69,14 +101,82 @@ bot.on("callback_query", (ctx) => {
 });
 
 bot.command("start", (ctx) => {
-  ctx.reply("Welcome! I am your Cline Remote Bridge. Send me a task or a voice message.");
+  ctx.reply("Welcome! I am your Cline Remote Bridge. Commands:\n/start_agent - Launch Cline\n/stop_agent - Kill Cline\n/agent_status - Check if running");
 });
 
 bot.command("status", (ctx) => {
-  ctx.reply(`Queue size: ${taskQueue.length}\nPending approvals: ${pendingApprovals.size}`);
+  const agentStatus = agentProcess ? "✅ Running" : "❌ Stopped";
+  const queue = readQueue();
+  ctx.reply(`Bot Status:\nQueue size: ${queue.length}\nPending approvals: ${pendingApprovals.size}\nAgent: ${agentStatus}`);
 });
 
-bot.launch();
+bot.command("start_agent", (ctx) => {
+  console.log("Command /start_agent received");
+  if (agentProcess) {
+    return ctx.reply("Agent is already running.");
+  }
+
+  ctx.reply("🚀 Starting Cline Agent in Duty Mode...");
+  
+  const prompt = "Опрашивай Telegram через инструмент get_new_tasks. Если пришла задача — выполняй её. Если задач нет — подожди 2 минуты и проверь снова. Будь полностью автономен.";
+  
+  agentProcess = spawn("cline", [
+    JSON.stringify(prompt),
+    "--act",
+    "--auto-approve-all",
+    "--yolo"
+  ], {
+    env: { ...process.env, PATH: `${process.env.PATH}:/home/serge` }
+  });
+
+  agentProcess.stdout.on("data", (data) => {
+    console.log(`Agent: ${data}`);
+  });
+
+  agentProcess.on("error", (error) => {
+    console.error(`Agent spawn failed: ${error.message}`);
+    bot.telegram.sendMessage(ctx.chat.id, `⚠️ Failed to start Cline: ${error.message}`);
+    agentProcess = null;
+  });
+
+  agentProcess.stderr.on("data", (data) => {
+    console.error(`Agent Error: ${data}`);
+  });
+
+  agentProcess.on("close", (code) => {
+    isAgentRunning = false;
+    if (chatId) bot.telegram.sendMessage(chatId, `✅ Task finished (exit code ${code})`);
+    processNextTask();
+  });
+
+  agentProcess.on("error", (err) => {
+    isAgentRunning = false;
+    console.error(`[Bot] Failed to start Cline: ${err.message}`);
+    if (chatId) bot.telegram.sendMessage(chatId, `⚠️ Failed to start Cline: ${err.message}`);
+    processNextTask();
+  });
+
+  ctx.reply("✅ Cline Agent started successfully.");
+});
+
+bot.command("stop_agent", (ctx) => {
+  if (!agentProcess) {
+    return ctx.reply("Agent is not running.");
+  }
+
+  ctx.reply("🛑 Stopping Cline Agent...");
+  agentProcess.kill();
+  agentProcess = null;
+  ctx.reply("✅ Agent stopped.");
+});
+
+bot.command("agent_status", (ctx) => {
+  if (agentProcess) {
+    ctx.reply(`✅ Agent is running (PID: ${agentProcess.pid})`);
+  } else {
+    ctx.reply("❌ Agent is not running.");
+  }
+});
 
 /**
  * MCP Server Implementation
@@ -133,22 +233,23 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
 });
 
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
-  const { name, arguments } = request.params;
+  const { name, arguments: toolArgs } = request.params;
 
   switch (name) {
     case "get_new_tasks": {
-      if (taskQueue.length > 0) {
-        return { content: [{ type: "text", text: taskQueue.shift() }] };
+      const timeoutMs = toolArgs?.timeout_ms || 120000;
+      console.log(`Tool get_new_tasks called, waiting up to ${timeoutMs}ms for a task`);
+      const task = await waitForTask(timeoutMs);
+      if (task) {
+        console.log(`Delivering queued task to agent: ${task}`);
+        return { content: [{ type: "text", text: task }] };
       }
-      
-      // If empty, we can either return empty or block.
-      // For Cline, returning empty is better to avoid process hang if not handled.
-      // But user wanted "Duty" mode, so we can implement a short wait.
+      console.log("No tasks available after wait period");
       return { content: [{ type: "text", text: "NO_NEW_TASKS" }] };
     }
 
     case "send_status": {
-      const { message } = arguments;
+      const { message } = toolArgs;
       try {
         // We need a chat ID. The bot will send to the first authorized user it knows.
         // In a single-user setup, we can track the last chat ID.
@@ -166,7 +267,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     }
 
     case "ask_telegram_permission": {
-      const { action } = arguments;
+      const { action } = toolArgs;
       const approvalId = Math.random().toString(36).substring(7);
       const chatId = await getActiveChatId();
       
@@ -190,15 +291,28 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   }
 });
 
-let activeChatId = null;
 async function getActiveChatId() {
     // Simple way to get chat ID: listen to messages and store it.
     // In a more robust app, this would be in a DB.
     return activeChatId;
 }
 
+async function waitForTask(timeoutMs = 120000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const queue = readQueue();
+    if (queue.length > 0) {
+      const task = queue.shift();
+      writeQueue(queue);
+      return task;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+  return null;
+}
+
 bot.on('message', (ctx) => {
-    if (ctx.from.username === ALLOWED_USERNAME) {
+    if (!ALLOWED_USERNAME || ctx.from.username === ALLOWED_USERNAME) {
         activeChatId = ctx.chat.id;
     }
 });
